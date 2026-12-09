@@ -46,13 +46,8 @@ export const EditorPage = () => {
           toast.success(`${joinedName} joined the room.`);
         }
         setClients(clients);
-
-        // Only ONE existing user sends the current code to the new user:
-        // the one who has been in the room the longest.
-        const sender = clients.find((c) => c.socketId !== socketId);
-        if (sender && sender.socketId === s.id) {
-          s.emit(ACTIONS.SYNC_CODE, { code: codeRef.current, socketId });
-        }
+        // No need to send code to the new user any more:
+        // the server sends them the room's document (see Editor.js)
       });
 
       // Someone left the room
@@ -78,7 +73,7 @@ export const EditorPage = () => {
 
   // 2. Join the room once the socket exists (and again after a reconnect).
   //    React runs the child's effects first, so <Editor> is already listening
-  //    for code by the time we send JOIN — the synced code can't be missed.
+  //    for the document by the time we send JOIN — the sync can't be missed.
   useEffect(() => {
     if (!socket) return;
 

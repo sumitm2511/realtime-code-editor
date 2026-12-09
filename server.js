@@ -3,6 +3,7 @@ const http = require('http');
 const path = require('path');
 const fs = require('fs');
 const { Server } = require('socket.io');
+const Y = require('yjs');
 const ACTIONS = require('./src/Actions');
 
 const app = express();
@@ -23,6 +24,18 @@ app.use((req, res) => {
 });
 
 const userSocketMap = {};
+
+// One shared Yjs document per room. The server keeps a copy, so a new user
+// gets the latest code from the server (and the code survives everyone leaving,
+// as long as the server is running).
+const roomDocs = new Map();
+
+function getRoomDoc(roomId) {
+    if (!roomDocs.has(roomId)) {
+        roomDocs.set(roomId, new Y.Doc());
+    }
+    return roomDocs.get(roomId);
+}
 
 function getAllConnectedClients(roomId) {
     return Array.from(io.sockets.adapter.rooms.get(roomId) || []).map(
@@ -47,14 +60,21 @@ io.on('connection', (socket) => {
             username,
             socketId: socket.id,
         });
+
+        // Send the new user the room's current document
+        const doc = getRoomDoc(roomId);
+        socket.emit(ACTIONS.YJS_SYNC, Y.encodeStateAsUpdate(doc));
     });
 
-    socket.on(ACTIONS.CODE_CHANGE, ({ roomId, code }) => {
-        socket.in(roomId).emit(ACTIONS.CODE_CHANGE, { code });
-    });
-
-    socket.on(ACTIONS.SYNC_CODE, ({ socketId, code }) => {
-        io.to(socketId).emit(ACTIONS.CODE_CHANGE, { code });
+    // A user changed the document: apply it to the server copy and pass it on
+    socket.on(ACTIONS.YJS_UPDATE, ({ roomId, update }) => {
+        if (!socket.rooms.has(roomId)) return; // ignore rooms this socket hasn't joined
+        try {
+            Y.applyUpdate(getRoomDoc(roomId), new Uint8Array(update));
+            socket.to(roomId).emit(ACTIONS.YJS_UPDATE, update);
+        } catch (err) {
+            console.error('Invalid Yjs update from', socket.id, err.message);
+        }
     });
 
     socket.on('disconnecting', () => {

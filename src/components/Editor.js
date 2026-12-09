@@ -1,5 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import Codemirror from 'codemirror';
+import * as Y from 'yjs';
+import { CodemirrorBinding } from 'y-codemirror';
 import 'codemirror/lib/codemirror.css';
 import 'codemirror/mode/javascript/javascript';
 import 'codemirror/theme/dracula.css';
@@ -7,14 +9,16 @@ import 'codemirror/addon/edit/closetag';
 import 'codemirror/addon/edit/closebrackets';
 import ACTIONS from '../Actions';
 
+// Marks updates that came from the server, so we don't send them back
+const REMOTE = 'remote';
+
 export const Editor = ({ socket, roomId, onCodeChange }) => {
   const editorRef = useRef(null);
   const textareaRef = useRef(null);
 
-  // Always hold the latest props, so the CodeMirror 'change' handler
-  // (created only once) never uses stale values.
-  const latestProps = useRef({ socket, roomId, onCodeChange });
-  latestProps.current = { socket, roomId, onCodeChange };
+  // Always hold the latest callback, so the CodeMirror handler never uses a stale one
+  const onCodeChangeRef = useRef(onCodeChange);
+  onCodeChangeRef.current = onCodeChange;
 
   // 1. Create the CodeMirror editor once, and clean it up on unmount
   useEffect(() => {
@@ -27,16 +31,9 @@ export const Editor = ({ socket, roomId, onCodeChange }) => {
     });
     editorRef.current = editor;
 
-    editor.on('change', (instance, changes) => {
-      const { origin } = changes;
-      const code = instance.getValue();
-      const { socket, roomId, onCodeChange } = latestProps.current;
-      onCodeChange(code);
-
-      // 'setValue' means the change came from another user, so don't send it back
-      if (origin !== 'setValue') {
-        socket?.emit(ACTIONS.CODE_CHANGE, { roomId, code });
-      }
+    // Keep the parent informed of the current code (useful for later features)
+    editor.on('change', (instance) => {
+      onCodeChangeRef.current?.(instance.getValue());
     });
 
     return () => {
@@ -45,23 +42,48 @@ export const Editor = ({ socket, roomId, onCodeChange }) => {
     };
   }, []);
 
-  // 2. Listen for code from other users. Runs again whenever the socket changes,
-  //    because `socket` is React state (a ref change would not re-run this).
+  // 2. Connect the editor to a shared Yjs document once the socket exists.
+  //    Yjs sends only the small change (not the whole file) and merges
+  //    edits from different users, so nobody's typing gets overwritten
+  //    and your cursor stays where it is.
   useEffect(() => {
-    if (!socket) return;
+    if (!socket || !editorRef.current) return;
 
-    const handler = ({ code }) => {
-      const editor = editorRef.current;
-      if (code !== null && editor && editor.getValue() !== code) {
-        editor.setValue(code);
+    const ydoc = new Y.Doc();
+    const ytext = ydoc.getText('code');
+    const binding = new CodemirrorBinding(ytext, editorRef.current);
+
+    // Our own edits -> send to the server
+    const onLocalUpdate = (update, origin) => {
+      if (origin !== REMOTE) {
+        socket.emit(ACTIONS.YJS_UPDATE, { roomId, update });
       }
     };
+    ydoc.on('update', onLocalUpdate);
 
-    socket.on(ACTIONS.CODE_CHANGE, handler);
-    return () => {
-      socket.off(ACTIONS.CODE_CHANGE, handler);
+    // When we join: load the room's document from the server, then send back
+    // anything we have that the server doesn't (e.g. after a server restart)
+    const onSync = (state) => {
+      Y.applyUpdate(ydoc, new Uint8Array(state), REMOTE);
+      socket.emit(ACTIONS.YJS_UPDATE, { roomId, update: Y.encodeStateAsUpdate(ydoc) });
     };
-  }, [socket]);
+
+    // Edits from other users
+    const onRemoteUpdate = (update) => {
+      Y.applyUpdate(ydoc, new Uint8Array(update), REMOTE);
+    };
+
+    socket.on(ACTIONS.YJS_SYNC, onSync);
+    socket.on(ACTIONS.YJS_UPDATE, onRemoteUpdate);
+
+    return () => {
+      socket.off(ACTIONS.YJS_SYNC, onSync);
+      socket.off(ACTIONS.YJS_UPDATE, onRemoteUpdate);
+      ydoc.off('update', onLocalUpdate);
+      binding.destroy();
+      ydoc.destroy();
+    };
+  }, [socket, roomId]);
 
   return <textarea ref={textareaRef} />;
 };
