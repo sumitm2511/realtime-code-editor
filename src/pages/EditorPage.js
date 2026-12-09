@@ -4,6 +4,7 @@ import Client from '../components/Client';
 import Editor from '../components/Editor';
 import ACTIONS from '../Actions';
 import { initSocket } from '../socket';
+import { loadUsername } from '../session';
 import { useLocation, useNavigate, Navigate, useParams } from 'react-router-dom';
 
 export const EditorPage = () => {
@@ -11,7 +12,8 @@ export const EditorPage = () => {
   const location = useLocation();
   const { roomId } = useParams();
   const reactNavigator = useNavigate();
-  const username = location.state?.username;
+  // Username comes from the Home page, or (after a refresh) from this tab's storage
+  const username = location.state?.username || loadUsername();
 
   const [clients, setClients] = useState([]);
   // The socket is kept in state (not only a ref) so that components using it,
@@ -99,8 +101,9 @@ export const EditorPage = () => {
     reactNavigator('/');
   }
 
+  // Opened an invite link without a name: go to Home with the room ID filled in
   if (!username) {
-    return <Navigate to="/" />;
+    return <Navigate to="/" state={{ roomId }} replace />;
   }
 
   return (

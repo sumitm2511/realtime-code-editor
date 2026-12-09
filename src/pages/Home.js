@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
 import { v4 as uuidV4 } from 'uuid';
 import toast from 'react-hot-toast';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { saveUsername, loadUsername } from '../session';
 
 export const Home = () => {
   const navigate = useNavigate();
-  const [roomId, setRoomId] = useState('');
-  const [username, setUsername] = useState('');
+  const location = useLocation();
+  // If we were sent here from an invite link, the room ID is already filled in
+  const [roomId, setRoomId] = useState(location.state?.roomId || '');
+  // Pre-fill the name used last time in this tab
+  const [username, setUsername] = useState(loadUsername());
 
   const createNewRoom = (e) => {
     e.preventDefault();
@@ -20,6 +24,7 @@ export const Home = () => {
       toast.error('Room Id & username is required');
       return;
     }
+    saveUsername(username);
     navigate(`/editor/${roomId}`, {
       state: {
         username,
