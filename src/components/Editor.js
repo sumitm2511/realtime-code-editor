@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import Codemirror from 'codemirror';
 import * as Y from 'yjs';
 import { CodemirrorBinding } from 'y-codemirror';
@@ -9,29 +9,41 @@ import {
   removeAwarenessStates,
 } from 'y-protocols/awareness';
 import 'codemirror/lib/codemirror.css';
-import 'codemirror/mode/javascript/javascript';
 import 'codemirror/theme/dracula.css';
 import 'codemirror/addon/edit/closetag';
 import 'codemirror/addon/edit/closebrackets';
 import './RemoteCursors.css';
 import ACTIONS from '../Actions';
 import { getUserColor } from '../userColor';
+import { DEFAULT_LANGUAGE, getLanguage } from '../languages';
 
 // Marks updates that came from the server, so we don't send them back
 const REMOTE = 'remote';
 
-export const Editor = ({ socket, roomId, username, onCodeChange }) => {
+export const Editor = forwardRef(({ socket, roomId, username, onCodeChange, onLanguageChange }, ref) => {
   const editorRef = useRef(null);
   const textareaRef = useRef(null);
+  // Shared room settings (a Yjs map), e.g. { language: 'python' }
+  const settingsRef = useRef(null);
 
   // Always hold the latest callback, so the CodeMirror handler never uses a stale one
   const onCodeChangeRef = useRef(onCodeChange);
   onCodeChangeRef.current = onCodeChange;
+  const onLanguageChangeRef = useRef(onLanguageChange);
+  onLanguageChangeRef.current = onLanguageChange;
+
+  // Lets the parent (EditorPage) change the language: editorApi.current.setLanguage('python')
+  useImperativeHandle(ref, () => ({
+    setLanguage: (languageId) => {
+      // Writing to the shared map syncs it to everyone through Yjs
+      settingsRef.current?.set('language', languageId);
+    },
+  }));
 
   // 1. Create the CodeMirror editor once, and clean it up on unmount
   useEffect(() => {
     const editor = Codemirror.fromTextArea(textareaRef.current, {
-      mode: { name: 'javascript', json: true },
+      mode: getLanguage(DEFAULT_LANGUAGE).mode,
       theme: 'dracula',
       autoCloseTags: true,
       autoCloseBrackets: true,
@@ -59,6 +71,17 @@ export const Editor = ({ socket, roomId, username, onCodeChange }) => {
 
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('code');
+    const settings = ydoc.getMap('settings');
+    settingsRef.current = settings;
+
+    // When the room's language changes (by us or anyone else), switch highlighting
+    const applyLanguage = () => {
+      const languageId = settings.get('language') || DEFAULT_LANGUAGE;
+      editorRef.current?.setOption('mode', getLanguage(languageId).mode);
+      onLanguageChangeRef.current?.(languageId);
+    };
+    settings.observe(applyLanguage);
+    applyLanguage();
 
     // "Awareness" = short-lived info about each user: name, colour, cursor.
     // y-codemirror reads it to draw the other users' cursors.
@@ -149,12 +172,14 @@ export const Editor = ({ socket, roomId, username, onCodeChange }) => {
       awareness.off('update', onLocalAwareness);
       awareness.destroy();
       ydoc.off('update', onLocalUpdate);
+      settings.unobserve(applyLanguage);
+      settingsRef.current = null;
       binding.destroy();
       ydoc.destroy();
     };
   }, [socket, roomId, username]);
 
   return <textarea ref={textareaRef} />;
-};
+});
 
 export default Editor;

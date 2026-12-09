@@ -1,0 +1,28 @@
+.languageSelector {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 20px;
+}
+
+.languageSelector label {
+  font-size: 14px;
+  font-weight: bold;
+  color: #aaa;
+}
+
+.languageSelector select {
+  padding: 8px;
+  border-radius: 5px;
+  border: 1px solid #424242;
+  background: #282a36;
+  color: #fff;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+  outline: none;
+}
+
+.languageSelector select:focus {
+  border-color: #4aed88;
+}

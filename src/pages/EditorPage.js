@@ -2,13 +2,16 @@ import React, { useState, useRef, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import Client from '../components/Client';
 import Editor from '../components/Editor';
+import LanguageSelector from '../components/LanguageSelector';
 import ACTIONS from '../Actions';
 import { initSocket } from '../socket';
 import { loadUsername } from '../session';
+import { DEFAULT_LANGUAGE } from '../languages';
 import { useLocation, useNavigate, Navigate, useParams } from 'react-router-dom';
 
 export const EditorPage = () => {
   const codeRef = useRef(null);
+  const editorApi = useRef(null); // lets us call editorApi.current.setLanguage(...)
   const location = useLocation();
   const { roomId } = useParams();
   const reactNavigator = useNavigate();
@@ -16,6 +19,7 @@ export const EditorPage = () => {
   const username = location.state?.username || loadUsername();
 
   const [clients, setClients] = useState([]);
+  const [language, setLanguage] = useState(DEFAULT_LANGUAGE);
   // The socket is kept in state (not only a ref) so that components using it,
   // like <Editor>, re-render and attach their listeners once it exists.
   const [socket, setSocket] = useState(null);
@@ -120,6 +124,10 @@ export const EditorPage = () => {
             ))}
           </div>
         </div>
+        <LanguageSelector
+          value={language}
+          onChange={(languageId) => editorApi.current?.setLanguage(languageId)}
+        />
         <button className="btn copyBtn" onClick={copyRoomId}>
           Copy ROOM ID
         </button>
@@ -129,12 +137,14 @@ export const EditorPage = () => {
       </div>
       <div className="editorWrap">
         <Editor
+          ref={editorApi}
           socket={socket}
           roomId={roomId}
           username={username}
           onCodeChange={(code) => {
             codeRef.current = code;
           }}
+          onLanguageChange={setLanguage}
         />
       </div>
     </div>
