@@ -1,70 +1,119 @@
-# Getting Started with Create React App
+# CodeSync — Real-Time Collaborative Code Editor
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+A real-time collaborative code editor where multiple people can write code together in the same room, see each other's cursors live, and never overwrite each other's work.
 
-## Available Scripts
+**🔗 Live demo:** https://realtime-code-editor-frontend.onrender.com
 
-In the project directory, you can run:
+![Live cursors](docs/live-cursors.png)
 
-### `npm start`
+## Features
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+- **Conflict-free collaborative editing:** built on [Yjs](https://yjs.dev), a CRDT library. Only small changes are sent over the network, and edits from different users always merge the same way on every screen, even when two people type at the same time.
+- **Live multi-user cursors:** see where everyone is typing. Each user has a name label and a colour that matches their avatar.
+- **Rooms:** create a room with one click and share the room ID or invite link. A late joiner gets the latest code instantly.
+- **Synced language selector:** syntax highlighting for 12 languages (JavaScript, TypeScript, Python, Java, C, C++, C#, Go, Rust, HTML, CSS, SQL), shared by everyone in the room.
+- **Survives refreshes:** refreshing the page keeps you in the room, with your name and the code.
+- **Presence:** a live list of connected users, with join and leave notifications.
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+![Language selector](docs/language-selector.png)
 
-### `npm test`
+## Tech stack
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+| Layer | Technology |
+|---|---|
+| Frontend | React 18, React Router, CodeMirror 5, react-hot-toast |
+| Real-time sync | Yjs (CRDT), y-codemirror, y-protocols (awareness) |
+| Transport | Socket.IO (WebSockets) |
+| Backend | Node.js, Express 5 |
+| Hosting | Render |
 
-### `npm run build`
+## How it works
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+```mermaid
+sequenceDiagram
+    participant A as Alice (browser)
+    participant S as Server (Express + Socket.IO)
+    participant B as Bob (browser)
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+    A->>S: join(roomId, "alice")
+    S-->>A: yjs-sync (room's full document)
+    B->>S: join(roomId, "bob")
+    S-->>A: joined (client list)
+    S-->>B: joined (client list) + yjs-sync
+    A->>S: yjs-update (small change, e.g. "insert 'x' at 42")
+    S->>S: apply update to the room's Y.Doc
+    S-->>B: yjs-update
+    B->>S: awareness-update (cursor position)
+    S-->>A: awareness-update
+```
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+- Each room has one shared **Yjs document**, holding the code (`Y.Text`) and room settings such as the language (`Y.Map`). The server keeps a copy of every room's document, so new users load the current state from the server.
+- **Awareness** (name, colour, cursor position) is short-lived data. The server doesn't store it; it only passes it on to the rest of the room.
+- The frontend and backend are served from the same Express server in production.
 
-### `npm run eject`
+## Project structure
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+```
+├── server.js                    # Express + Socket.IO server, keeps one Yjs doc per room
+├── src/
+│   ├── Actions.js               # Socket event names shared by client and server
+│   ├── socket.js                # Socket.IO client setup
+│   ├── session.js               # Remembers the username per tab (sessionStorage)
+│   ├── languages.js             # Supported languages -> CodeMirror modes
+│   ├── userColor.js             # Fixed colour per username
+│   ├── pages/
+│   │   ├── Home.js              # Create or join a room
+│   │   └── EditorPage.js        # Room page: sidebar, socket, presence
+│   └── components/
+│       ├── Editor.js            # CodeMirror + Yjs binding, cursors, language sync
+│       ├── Client.js            # User avatar in the sidebar
+│       ├── LanguageSelector.js  # Language dropdown
+│       └── RemoteCursors.css    # Styles for other users' cursors
+```
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+## Running locally
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+**Requirements:** Node.js 18 or newer.
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
+```bash
+git clone https://github.com/sumitm2511/realtime-code-editor.git
+cd realtime-code-editor
+npm install
+```
 
-## Learn More
+Create a `.env` file in the project root:
 
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
+```
+REACT_APP_BACKEND_URL=http://localhost:5000
+```
 
-To learn React, check out the [React documentation](https://reactjs.org/).
+Start the backend and the frontend in two terminals:
 
-### Code Splitting
+```bash
+npm run server:dev     # backend on http://localhost:5000
+npm run start:front    # frontend on http://localhost:3000
+```
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
+Open `http://localhost:3000` in two tabs, create a room in one, and join it from the other.
 
-### Analyzing the Bundle Size
+### Production build
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
+```bash
+npm run build          # builds the React app into /build
+npm run server:prod    # serves the app and the WebSocket server on one port
+```
 
-### Making a Progressive Web App
+When the frontend is served by the same server, `REACT_APP_BACKEND_URL` can be left unset.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
+## Roadmap
 
-### Advanced Configuration
+- [ ] Save rooms to a database, so code survives server restarts
+- [ ] "Reconnecting…" banner instead of leaving the room on a network error
+- [ ] Run code in the browser (Judge0)
+- [ ] Copy invite link and download code buttons
+- [ ] Chat panel
+- [ ] Per-user undo and redo
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
+## Author
 
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+Built by [sumit](https://github.com/sumitm2511).
