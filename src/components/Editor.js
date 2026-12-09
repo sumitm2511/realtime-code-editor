@@ -2,17 +2,25 @@ import React, { useEffect, useRef } from 'react';
 import Codemirror from 'codemirror';
 import * as Y from 'yjs';
 import { CodemirrorBinding } from 'y-codemirror';
+import {
+  Awareness,
+  encodeAwarenessUpdate,
+  applyAwarenessUpdate,
+  removeAwarenessStates,
+} from 'y-protocols/awareness';
 import 'codemirror/lib/codemirror.css';
 import 'codemirror/mode/javascript/javascript';
 import 'codemirror/theme/dracula.css';
 import 'codemirror/addon/edit/closetag';
 import 'codemirror/addon/edit/closebrackets';
+import './RemoteCursors.css';
 import ACTIONS from '../Actions';
+import { getUserColor } from '../userColor';
 
 // Marks updates that came from the server, so we don't send them back
 const REMOTE = 'remote';
 
-export const Editor = ({ socket, roomId, onCodeChange }) => {
+export const Editor = ({ socket, roomId, username, onCodeChange }) => {
   const editorRef = useRef(null);
   const textareaRef = useRef(null);
 
@@ -51,7 +59,16 @@ export const Editor = ({ socket, roomId, onCodeChange }) => {
 
     const ydoc = new Y.Doc();
     const ytext = ydoc.getText('code');
-    const binding = new CodemirrorBinding(ytext, editorRef.current);
+
+    // "Awareness" = short-lived info about each user: name, colour, cursor.
+    // y-codemirror reads it to draw the other users' cursors.
+    const awareness = new Awareness(ydoc);
+    const user = { name: username, color: getUserColor(username) };
+    awareness.setLocalStateField('user', user);
+
+    const binding = new CodemirrorBinding(ytext, editorRef.current, awareness);
+
+    // ---- Document changes ----
 
     // Our own edits -> send to the server
     const onLocalUpdate = (update, origin) => {
@@ -73,17 +90,69 @@ export const Editor = ({ socket, roomId, onCodeChange }) => {
       Y.applyUpdate(ydoc, new Uint8Array(update), REMOTE);
     };
 
+    // ---- Cursors (awareness) ----
+
+    const sendMyAwareness = () => {
+      socket.emit(ACTIONS.AWARENESS_UPDATE, {
+        roomId,
+        update: encodeAwarenessUpdate(awareness, [ydoc.clientID]),
+      });
+    };
+
+    // Our cursor moved (or name changed) -> tell the others
+    const onLocalAwareness = ({ added, updated, removed }) => {
+      const changed = added.concat(updated, removed);
+      if (changed.includes(ydoc.clientID)) {
+        sendMyAwareness();
+      }
+    };
+    awareness.on('update', onLocalAwareness);
+
+    // Another user's cursor moved
+    const onRemoteAwareness = (update) => {
+      applyAwarenessUpdate(awareness, new Uint8Array(update), REMOTE);
+    };
+
+    // Someone joined: store our socket id (so others can remove our cursor when
+    // we leave) and send our cursor, so the new user can see it straight away
+    const onJoined = ({ socketId }) => {
+      if (socketId === socket.id) {
+        awareness.setLocalStateField('user', { ...user, socketId: socket.id });
+      } else {
+        sendMyAwareness();
+      }
+    };
+
+    // Someone left: remove their cursor immediately
+    const onDisconnected = ({ socketId }) => {
+      const leftIds = [];
+      awareness.getStates().forEach((state, clientId) => {
+        if (state.user?.socketId === socketId) leftIds.push(clientId);
+      });
+      if (leftIds.length) removeAwarenessStates(awareness, leftIds, REMOTE);
+    };
+
     socket.on(ACTIONS.YJS_SYNC, onSync);
     socket.on(ACTIONS.YJS_UPDATE, onRemoteUpdate);
+    socket.on(ACTIONS.AWARENESS_UPDATE, onRemoteAwareness);
+    socket.on(ACTIONS.JOINED, onJoined);
+    socket.on(ACTIONS.DISCONNECTED, onDisconnected);
 
     return () => {
       socket.off(ACTIONS.YJS_SYNC, onSync);
       socket.off(ACTIONS.YJS_UPDATE, onRemoteUpdate);
+      socket.off(ACTIONS.AWARENESS_UPDATE, onRemoteAwareness);
+      socket.off(ACTIONS.JOINED, onJoined);
+      socket.off(ACTIONS.DISCONNECTED, onDisconnected);
+      // Tell the others our cursor is gone, then clean up
+      removeAwarenessStates(awareness, [ydoc.clientID], 'local');
+      awareness.off('update', onLocalAwareness);
+      awareness.destroy();
       ydoc.off('update', onLocalUpdate);
       binding.destroy();
       ydoc.destroy();
     };
-  }, [socket, roomId]);
+  }, [socket, roomId, username]);
 
   return <textarea ref={textareaRef} />;
 };

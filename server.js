@@ -77,6 +77,12 @@ io.on('connection', (socket) => {
         }
     });
 
+    // Cursor positions / names: not stored, just passed on to the rest of the room
+    socket.on(ACTIONS.AWARENESS_UPDATE, ({ roomId, update }) => {
+        if (!socket.rooms.has(roomId)) return;
+        socket.to(roomId).emit(ACTIONS.AWARENESS_UPDATE, update);
+    });
+
     socket.on('disconnecting', () => {
         // socket.rooms also contains the socket's own private room, so skip it
         const rooms = [...socket.rooms].filter((roomId) => roomId !== socket.id);

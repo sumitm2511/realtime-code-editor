@@ -128,6 +128,7 @@ export const EditorPage = () => {
         <Editor
           socket={socket}
           roomId={roomId}
+          username={username}
           onCodeChange={(code) => {
             codeRef.current = code;
           }}
